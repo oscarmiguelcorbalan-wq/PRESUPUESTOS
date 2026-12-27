@@ -117,6 +117,7 @@ label{font-size:13px;color:var(--m)}
         <button class="btn sec" onclick="toggle('pDatos')">Datos</button>
         <button class="btn sec" onclick="verDocumento()">Ver / Exportar</button>
       </div>
+      <div id="pBC3" class="muted" style="margin-top:6px"></div>
       <div id="pDatos" class="oculto">
         <label>Cliente</label><input id="eCliente">
         <label>Obra</label><input id="eObra">
@@ -180,7 +181,7 @@ label{font-size:13px;color:var(--m)}
         <div><label>Importe</label><input id="lImp" disabled></div>
       </div>
       <div id="lOrigen" class="muted"></div>
-      <button class="btn sec" onclick="valorar()">💶 Proponer precio</button>
+      <button id="bValorar" class="btn sec" onclick="valorar()">💶 Proponer precio</button>
       <div id="lDesg"></div>
       <label>Notas / dudas (solo para ti, no salen en el presupuesto)</label><textarea id="lNotas" style="min-height:60px"></textarea>
       <label>Lo que dijiste (puedes corregirlo y volver a interpretar)</label>
@@ -224,7 +225,7 @@ const numero = v => {
 };
 const red2 = n => Math.round(n * 100) / 100;
 const sinConfirmar = l => l.precio !== '' && l.estado !== 'OK';
-const ORIGEN = { Dictado: 'Precio dictado', Banco: 'De tu banco de precios', Propuesto: 'Precio propuesto', Manual: 'Precio puesto por ti' };
+const ORIGEN = { Dictado: 'Precio dictado', Banco: 'De tu banco de precios', Propuesto: 'Precio propuesto', Presto: 'Precio de Presto', Manual: 'Precio puesto por ti' };
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const $ = id => document.getElementById(id);
 const mini = (id, w) => id ? 'https://drive.google.com/thumbnail?id=' + id + '&sz=w' + (w || 300) : '';
@@ -247,6 +248,7 @@ async function api(accion, datos) {
     j = await r.json();
   } catch (e) { throw errorRed(); }
   if (!j.ok) throw new Error(/^Acción desconocida/.test(j.error) ? 'Falta actualizar el código de Apps Script (Implementar > Gestionar implementaciones > Nueva versión).' : j.error);
+  if (j.aviso) setTimeout(() => aviso(j.aviso), 400);
   return j.data;
 }
 
@@ -438,9 +440,12 @@ function pintarPresupuesto() {
   $('pObra').textContent = [p.obra, p.direccion].filter(Boolean).join(' · ');
   $('pEstado').textContent = p.estado;
   $('pTotal').textContent = eur(S.partidas.reduce((s, l) => s + numero(l.importe), 0)) + ' + ' + (S.config['Impuesto'] || 'imp.');
+  $('pBC3').innerHTML = p.bc3Nombre ? '🔄 Archivo de Presto: <b>' + esc(p.bc3Nombre) + '</b>' + (p.bc3Pend ? ' · <span style="color:var(--err)">pendiente de sincronizar</span>' : p.bc3Fecha ? ' · ' + new Date(+p.bc3Fecha).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '') : '';
+  if ($('pDatos').classList.contains('oculto')) {
   $('eCliente').value = p.cliente; $('eObra').value = p.obra; $('eDir').value = p.direccion; $('eEstado').value = p.estado || 'Borrador'; $('eNotas').value = p.notas || '';
+  }
 
-  const faltan = S.partidas.filter(l => l.precio === '').length;
+  const faltan = S.partidas.filter(l => l.precio === '' && l.compuesto !== 'SÍ').length;
   $('bProponer').classList.toggle('oculto', !faltan);
   $('bProponer').textContent = '💶 Proponer precio a ' + faltan + ' partida' + (faltan > 1 ? 's' : '');
   const caps = agrupar(S.partidas);
@@ -461,10 +466,30 @@ function pintarPresupuesto() {
     : '<div class="card muted">Sin partidas todavía. Pulsa «Nueva partida», haz una foto y explica lo que hay que hacer.</div>';
 }
 
+/* ---- cambios hechos en Presto: se miran cada 30 s con el presupuesto abierto ---- */
+let mirando = false;
+async function mirarPresto() {
+  if (mirando || actual !== 'vPres' || !S.pres || !S.pres.bc3Hash || navigator.onLine === false || document.visibilityState !== 'visible' || !$('pDatos').classList.contains('oculto')) return;
+  mirando = true; const id = S.pres.id;
+  try {
+    if (await api('novedades', { id, huella: S.pres.bc3Hash })) {
+      const r = await api('obtener', { id });
+      if (S.pres && S.pres.id === id && actual === 'vPres') {
+        const firma = ls => JSON.stringify(ls.map(l => [l.id, l.capitulo, l.descripcion, l.unidad, +l.cantidad, l.precio, l.estado]));
+        const distinto = firma(S.partidas) !== firma(r.partidas);
+        S.pres = r.presupuesto; S.partidas = r.partidas; S.config = r.config; pintarPresupuesto();
+        if (distinto) aviso('Actualizado con los cambios de Presto.');
+      }
+    }
+  } catch (e) {} finally { mirando = false; }
+}
+setInterval(mirarPresto, 30000);
+document.addEventListener('visibilitychange', mirarPresto);
+
 /* ------------------------- precios ------------------------- */
 async function proponerPrecios() {
   if (navigator.onLine === false) { aviso('Hace falta cobertura para proponer precios.'); return; }
-  const pid = S.pres.id, ids = S.partidas.filter(l => l.precio === '').map(l => l.id); let hechas = 0;
+  const pid = S.pres.id, ids = S.partidas.filter(l => l.precio === '' && l.compuesto !== 'SÍ').map(l => l.id); let hechas = 0;
   try {
     for (let i = 0; i < ids.length; i += 6) { // de 6 en 6 para no agotar el tiempo de Apps Script
       cargando('Calculando precios… ' + Math.min(i + 6, ids.length) + ' de ' + ids.length);
@@ -673,6 +698,10 @@ function editar(id) {
   $('ePrev').classList.toggle('oculto', !l.fotoId); if (l.fotoId) $('ePrev').src = mini(l.fotoId, 1000);
   $('lAudio').classList.toggle('oculto', !l.audioId); $('lAudio').href = 'https://drive.google.com/file/d/' + l.audioId + '/view';
   ponerValor(l); calcImporte(); ver('vEditar');
+  const comp = l.compuesto === 'SÍ';
+  $('lPrecio').disabled = comp; $('bValorar').classList.toggle('oculto', comp); $('bReint').classList.toggle('oculto', comp);
+  if (comp) $('lOrigen').textContent = 'Tiene descompuesto en Presto: el precio se cambia allí.';
+  if (l.lineas === 'SÍ') $('lOrigen').textContent += ' La cantidad viene de líneas de medición de Presto; si la cambias aquí, se sustituyen por el total.';
 }
 ['lCant', 'lPrecio'].forEach(i => document.addEventListener('input', e => { if (e.target.id === i) calcImporte(); }));
 function calcImporte() { $('lImp').value = $('lPrecio').value.trim() === '' ? 'sin precio' : eur(numero($('lCant').value) * numero($('lPrecio').value)); if (S.valor) pintarCoste(); }
@@ -684,11 +713,15 @@ async function guardarPartida() {
     orden: numero($('lOrden').value), notas: $('lNotas').value, estado: 'OK', transcripcion: $('lTrans').value.trim() };
   datos.coste = S.valor.coste ?? ''; datos.desglose = S.valor.lineas.length ? JSON.stringify(S.valor.lineas.filter(d => d.concepto || d.precio)) : '';
   datos.origen = datos.precio === '' ? '' : datos.precio === S.valor.precio && S.valor.origen ? S.valor.origen : 'Manual';
+  // Solo se envía lo que has cambiado, para no pisar lo que se haya modificado en Presto
+  const num = ['cantidad', 'precio', 'orden'];
+  Object.keys(datos).forEach(k => { if (k !== 'id' && k !== 'estado' && (num.includes(k) && datos[k] !== '' && l[k] !== '' ? Math.abs(numero(datos[k]) - numero(l[k])) < 0.0006 : String(datos[k] ?? '') === String(l[k] ?? ''))) delete datos[k]; });
+  if (datos.precio === undefined) { delete datos.origen; delete datos.coste; delete datos.desglose; }
   cargando('Guardando…');
   try {
     const n = await api('guardarPartida', { partida: datos });
     if (!n.transcripcion && datos.transcripcion) n.transcripcion = datos.transcripcion;
-    const g = S.editandoLocal; cola.fotoPut({ id: n.id, foto: g && g.foto || null, texto: datos.transcripcion }).catch(() => {});
+    const g = S.editandoLocal; cola.fotoPut({ id: n.id, foto: g && g.foto || null, texto: $('lTrans').value.trim() }).catch(() => {});
     S.partidas = S.partidas.map(x => x.id === n.id ? n : x).sort((a, b) => numero(a.orden) - numero(b.orden));
     S.pila.pop(); pintarPresupuesto(); ver('vPres', true);
   } catch (e) { aviso(e.message); }
@@ -921,8 +954,15 @@ function exportarExcel() {
 }
 
 /* -------------------- BC3 (FIEBDC-3, para Presto, Arquímedes…) -------------------- */
-function exportarBC3() {
+async function exportarBC3() {
   if (!S.pres) return;
+  if (S.pres.bc3Nombre && navigator.onLine !== false) { // el archivo matriz, tal cual está en Drive
+    cargando('Preparando BC3…');
+    try {
+      const r = await api('descargarBC3', { id: S.pres.id });
+      cargando(); entregarArchivo(Uint8Array.from(atob(r.base64), c => c.charCodeAt(0)), r.nombre, 'application/octet-stream'); return;
+    } catch (e) { cargando(); if (!e.red) { aviso(e.message); return; } }
+  }
   const { caps } = datosExport(), p = S.pres;
   const limpio = s => String(s ?? '').replace(/[|~\\]/g, '/').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
   const texto = s => String(s ?? '').replace(/[|~\\]/g, '/').replace(/\r?\n/g, '\r\n').trim();
