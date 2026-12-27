@@ -18,7 +18,7 @@ main{padding:12px;max-width:760px;margin:auto;padding-bottom:90px}
 .btn.sec{background:#e3e8ef;color:var(--t)}
 .btn.rojo{background:var(--err)}
 .btn.verde{background:var(--ok)}
-.flotante{position:fixed;left:12px;right:12px;bottom:12px;max-width:736px;margin:auto;box-shadow:0 4px 12px #0003}
+.flotante{position:fixed;width:calc(100% - 24px);left:12px;right:12px;bottom:12px;max-width:736px;margin:auto;box-shadow:0 4px 12px #0003}
 input,select,textarea{width:100%;padding:10px;font-size:16px;border:1px solid #ccd3dc;border-radius:8px;margin:4px 0 10px;font-family:inherit;background:#fff}
 textarea{min-height:90px}
 label{font-size:13px;color:var(--m)}
@@ -45,6 +45,12 @@ label{font-size:13px;color:var(--m)}
 #aviso{position:fixed;left:12px;right:12px;top:64px;max-width:736px;margin:auto;background:#1c2430;color:#fff;padding:12px;border-radius:10px;z-index:21;font-size:14px}
 .tot{display:flex;justify-content:space-between;padding:3px 0}
 .tot.g{font-size:18px;font-weight:700;border-top:1px solid #ddd;margin-top:6px;padding-top:8px}
+/* Desglose del precio */
+.lin{display:grid;grid-template-columns:1fr 1fr 32px;gap:0 6px;border-top:1px solid #e1e4e8;padding:8px 0 2px;align-items:center}
+.lin .co{grid-column:1/3}.lin input{margin:2px 0 6px;padding:8px}
+.lin button{border:0;background:none;color:var(--err);font-size:18px;height:40px;padding:0}
+.lin label{display:block}
+.conf{border:0;border-radius:8px;background:var(--ok);color:#fff;font-size:14px;font-weight:600;padding:10px 12px;margin-top:8px}
 /* Documento */
 #doc{background:#fff;padding:22px;font-size:13px;border-radius:12px}
 #doc h2{margin:0 0 4px}
@@ -75,6 +81,12 @@ label{font-size:13px;color:var(--m)}
       <label>PIN</label>
       <input id="cPin" type="password" inputmode="numeric">
       <button class="btn" onclick="guardarConfig()">Guardar y conectar</button>
+    </div>
+    <div class="card">
+      <label>Margen % sobre el coste (se suma a los precios propuestos)</label>
+      <input id="cMargen" inputmode="decimal" placeholder="Abre antes un presupuesto">
+      <button class="btn sec" onclick="guardarMargen()">Guardar margen</button>
+      <div class="muted">Si tus tarifas por hora ya son de venta, tenlo en cuenta al elegirlo. No cambia los precios que ya están puestos.</div>
     </div>
   </section>
 
@@ -116,6 +128,7 @@ label{font-size:13px;color:var(--m)}
       </div>
     </div>
     <div id="pendientes"></div>
+    <button id="bProponer" class="btn sec oculto" onclick="proponerPrecios()"></button>
     <div id="partidas"></div>
     <button class="btn flotante" onclick="nuevaPartida()">📷 🎙 Nueva partida</button>
   </section>
@@ -166,13 +179,16 @@ label{font-size:13px;color:var(--m)}
         <div><label>Orden</label><input id="lOrden" inputmode="numeric"></div>
         <div><label>Importe</label><input id="lImp" disabled></div>
       </div>
-      <label>Notas / dudas</label><textarea id="lNotas" style="min-height:60px"></textarea>
+      <div id="lOrigen" class="muted"></div>
+      <button class="btn sec" onclick="valorar()">💶 Proponer precio</button>
+      <div id="lDesg"></div>
+      <label>Notas / dudas (solo para ti, no salen en el presupuesto)</label><textarea id="lNotas" style="min-height:60px"></textarea>
       <label>Lo que dijiste (puedes corregirlo y volver a interpretar)</label>
       <textarea id="lTrans" style="min-height:70px"></textarea>
       <button id="bReint" class="btn sec" onclick="reinterpretar()">🔄 Volver a interpretar</button>
       <div id="lReintInfo" class="muted" style="margin-bottom:8px"></div>
       <a id="lAudio" class="muted oculto" target="_blank">▶ Escuchar audio en Drive</a>
-      <button class="btn verde" onclick="guardarPartida()">Guardar</button>
+      <button class="btn verde" onclick="guardarPartida()">✓ Guardar y confirmar</button>
       <button class="btn rojo" onclick="borrarPartida()">Borrar partida</button>
     </div>
   </section>
@@ -182,9 +198,9 @@ label{font-size:13px;color:var(--m)}
     <div class="noprint">
       <label style="display:flex;align-items:center;gap:6px;margin-bottom:6px"><input type="checkbox" id="dFotos" style="width:auto;margin:0" onchange="verDocumento(true)"> Incluir fotos (solo PDF)</label>
       <div class="fila">
-        <button class="btn" style="margin:0 0 10px" onclick="window.print()">📄 PDF</button>
-        <button class="btn verde" style="margin:0 0 10px" onclick="exportarExcel()">📊 Excel</button>
-        <button class="btn sec" style="margin:0 0 10px" onclick="exportarBC3()">🏗 BC3</button>
+        <button class="btn" style="margin:0 0 10px" onclick="if (revisadoParaEnviar()) window.print()">📄 PDF</button>
+        <button class="btn verde" style="margin:0 0 10px" onclick="if (revisadoParaEnviar()) exportarExcel()">📊 Excel</button>
+        <button class="btn sec" style="margin:0 0 10px" onclick="if (revisadoParaEnviar()) exportarBC3()">🏗 BC3</button>
       </div>
     </div>
     <div id="doc"></div>
@@ -198,7 +214,17 @@ label{font-size:13px;color:var(--m)}
 /* ------------------------- estado ------------------------- */
 const S = { url: '', pin: '', pres: null, partidas: [], config: {}, editando: null, foto: null, pila: [] };
 const eur = n => new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(n || 0);
-const numero = v => { const n = parseFloat(String(v ?? '').replace(/\s/g, '').replace(',', '.')); return isNaN(n) ? 0 : n; };
+// Formato español: 1.500,50 · 1500,50 · 1.500 (el punto separa miles)
+const numero = v => {
+  if (typeof v === 'number') return isNaN(v) ? 0 : v;
+  let s = String(v ?? '').replace(/[\s€]/g, '');
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^-?[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  const n = parseFloat(s); return isNaN(n) ? 0 : n;
+};
+const red2 = n => Math.round(n * 100) / 100;
+const sinConfirmar = l => l.precio !== '' && l.estado !== 'OK';
+const ORIGEN = { Dictado: 'Precio dictado', Banco: 'De tu banco de precios', Propuesto: 'Precio propuesto', Manual: 'Precio puesto por ti' };
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const $ = id => document.getElementById(id);
 const mini = (id, w) => id ? 'https://drive.google.com/thumbnail?id=' + id + '&sz=w' + (w || 300) : '';
@@ -220,7 +246,7 @@ async function api(accion, datos) {
     });
     j = await r.json();
   } catch (e) { throw errorRed(); }
-  if (!j.ok) throw new Error(j.error);
+  if (!j.ok) throw new Error(/^Acción desconocida/.test(j.error) ? 'Falta actualizar el código de Apps Script (Implementar > Gestionar implementaciones > Nueva versión).' : j.error);
   return j.data;
 }
 
@@ -334,7 +360,7 @@ function ver(v, sinPila) {
   actual = v;
   $('titulo').textContent = v === 'vPres' && S.pres ? S.pres.id + ' · ' + (S.pres.obra || S.pres.cliente) : TITULOS[v];
   $('bAtras').classList.toggle('oculto', !S.pila.length);
-  if (v === 'vConfig') { $('cUrl').value = S.url; $('cPin').value = S.pin; }
+  if (v === 'vConfig') { $('cUrl').value = S.url; $('cPin').value = S.pin; $('cMargen').value = S.config['Margen %'] === undefined ? '' : String(S.config['Margen %']).replace('.', ','); }
   if (v === 'vPres') actualizarPendientes();
   window.scrollTo(0, 0);
 }
@@ -346,6 +372,14 @@ async function guardarConfig() {
   guardarLocal('pres_url', S.url); guardarLocal('pres_pin', S.pin);
   try { cargando('Conectando…'); await api('ping'); S.pila = []; await listar(); ver('vLista', true); }
   catch (e) { aviso('No conecta: ' + e.message); }
+  finally { cargando(); }
+}
+
+async function guardarMargen() {
+  if ($('cMargen').value.trim() === '') { aviso('Escribe el margen, por ejemplo 20'); return; }
+  cargando('Guardando…');
+  try { S.config = await api('guardarMargen', { margen: numero($('cMargen').value) }); aviso('Margen guardado: ' + fmt(S.config['Margen %']) + '%'); }
+  catch (e) { aviso(e.message); }
   finally { cargando(); }
 }
 
@@ -406,6 +440,9 @@ function pintarPresupuesto() {
   $('pTotal').textContent = eur(S.partidas.reduce((s, l) => s + numero(l.importe), 0)) + ' + ' + (S.config['Impuesto'] || 'imp.');
   $('eCliente').value = p.cliente; $('eObra').value = p.obra; $('eDir').value = p.direccion; $('eEstado').value = p.estado || 'Borrador'; $('eNotas').value = p.notas || '';
 
+  const faltan = S.partidas.filter(l => l.precio === '').length;
+  $('bProponer').classList.toggle('oculto', !faltan);
+  $('bProponer').textContent = '💶 Proponer precio a ' + faltan + ' partida' + (faltan > 1 ? 's' : '');
   const caps = agrupar(S.partidas);
   $('capitulos').innerHTML = Object.keys(caps).map(c => `<option value="${esc(c)}">`).join('');
   $('partidas').innerHTML = S.partidas.length ? Object.entries(caps).map(([c, ls]) => `
@@ -415,12 +452,75 @@ function pintarPresupuesto() {
         ${l.fotoId ? `<img src="${mini(l.fotoId, 200)}" loading="lazy" alt="">` : ''}
         <div class="d">${esc(l.descripcion)}
           <div class="muted">${fmt(l.cantidad)} ${esc(l.unidad)} × ${l.precio === '' ? '<span style="color:var(--err)">sin precio</span>' : eur(l.precio)}</div>
-          ${l.estado === 'Revisar' ? '<span class="tag">Revisar</span>' : ''}
+          ${sinConfirmar(l) ? `<span class="tag">${ORIGEN[l.origen] || 'Precio'} · sin confirmar</span>` : l.estado === 'Revisar' ? '<span class="tag">Revisar</span>' : ''}
           ${l.notas ? `<div class="muted" style="font-style:italic">${esc(l.notas)}</div>` : ''}
+          ${sinConfirmar(l) ? `<button class="conf" onclick="event.stopPropagation();confirmarPrecio('${l.id}')">✓ Confirmar precio</button>` : ''}
         </div>
         <div class="importe">${eur(l.importe)}</div>
       </div>`).join('')}`).join('')
     : '<div class="card muted">Sin partidas todavía. Pulsa «Nueva partida», haz una foto y explica lo que hay que hacer.</div>';
+}
+
+/* ------------------------- precios ------------------------- */
+async function proponerPrecios() {
+  if (navigator.onLine === false) { aviso('Hace falta cobertura para proponer precios.'); return; }
+  const pid = S.pres.id, ids = S.partidas.filter(l => l.precio === '').map(l => l.id); let hechas = 0;
+  try {
+    for (let i = 0; i < ids.length; i += 6) { // de 6 en 6 para no agotar el tiempo de Apps Script
+      cargando('Calculando precios… ' + Math.min(i + 6, ids.length) + ' de ' + ids.length);
+      const r = await api('proponerPrecios', { presupuestoId: pid, ids: ids.slice(i, i + 6) });
+      hechas += r.length; const m = new Map(r.map(l => [l.id, l]));
+      S.partidas = S.partidas.map(l => m.get(l.id) || l);
+    }
+    aviso(hechas + ' precio' + (hechas === 1 ? '' : 's') + ' propuesto' + (hechas === 1 ? '' : 's') + '. Revísalos y confírmalos.' + (hechas < ids.length ? ' En ' + (ids.length - hechas) + ' faltan datos.' : ''));
+  } catch (e) { aviso(e.red ? 'Se cortó la conexión. Vuelve a intentarlo.' : e.message); }
+  finally { cargando(); pintarPresupuesto(); }
+}
+async function confirmarPrecio(id) {
+  cargando('Guardando…');
+  try {
+    const n = await api('guardarPartida', { partida: { id, estado: 'OK' } });
+    S.partidas = S.partidas.map(x => x.id === id ? n : x); pintarPresupuesto();
+  } catch (e) { aviso(e.message); }
+  finally { cargando(); }
+}
+function revisadoParaEnviar() {
+  const a = S.partidas.filter(l => l.precio === '').length, b = S.partidas.filter(sinConfirmar).length;
+  if (!a && !b) return true;
+  return confirm([a && a + ' partida(s) sin precio', b && b + ' precio(s) sin confirmar'].filter(Boolean).join(' y ') + '. ¿Exportar igualmente?');
+}
+async function valorar() {
+  if (navigator.onLine === false) { aviso('Hace falta cobertura para proponer precios.'); return; }
+  cargando('Calculando precio…');
+  try {
+    const v = await api('valorarPartida', { partida: { capitulo: $('lCap').value, descripcion: $('lDesc').value, unidad: $('lUd').value,
+      cantidad: numero($('lCant').value), transcripcion: $('lTrans').value, notas: $('lNotas').value } });
+    ponerValor(v); $('lPrecio').value = String(v.precio).replace('.', ','); calcImporte();
+  } catch (e) { aviso(e.red ? 'Sin conexión. Inténtalo con cobertura.' : e.message); }
+  finally { cargando(); }
+}
+function ponerValor(v) {
+  let ls = []; try { ls = JSON.parse(v.desglose || '[]'); } catch (e) {}
+  S.valor = { precio: v.precio, coste: v.coste, origen: v.origen || '', lineas: Array.isArray(ls) ? ls : [] };
+  pintarDesglose();
+}
+function pintarDesglose() {
+  const v = S.valor, es = n => String(n).replace('.', ',');
+  $('lOrigen').textContent = ORIGEN[v.origen] || '';
+  $('lDesg').innerHTML = !v.lineas.length ? '' : '<b>Coste de 1 ' + esc($('lUd').value || 'ud') + '</b>' + v.lineas.map((d, i) => `
+    <div class="lin"><input class="co" aria-label="Concepto" value="${esc(d.concepto)}" oninput="linea(${i},'concepto',this.value)">
+      <button aria-label="Quitar línea" onclick="S.valor.lineas.splice(${i},1);recalcular();pintarDesglose()">✕</button>
+      <div><label>Cantidad (${esc(d.unidad)})</label><input inputmode="decimal" value="${es(d.cantidad)}" oninput="linea(${i},'cantidad',this.value)"></div>
+      <div><label>€/${esc(d.unidad)} ${d.tarifa ? '· tu tarifa' : '· estimado'}</label><input inputmode="decimal" value="${es(d.precio)}" oninput="linea(${i},'precio',this.value)"></div></div>`).join('')
+    + `<button class="btn sec" style="padding:8px" onclick="S.valor.lineas.push({concepto:'',unidad:'ud',cantidad:1,precio:0});pintarDesglose()">+ Añadir línea</button><div id="lCoste" class="muted" style="margin-bottom:10px"></div>`;
+  pintarCoste();
+}
+function pintarCoste() { if ($('lCoste')) $('lCoste').textContent = 'Coste ' + eur(S.valor.coste) + (numero($('lPrecio').value) ? ' → precio ' + eur(numero($('lPrecio').value)) : '') + ' (margen en Ajustes: ' + fmt(S.config['Margen %']) + '%)'; }
+function linea(i, k, val) { S.valor.lineas[i][k] = k === 'concepto' ? val : numero(val); if (k !== 'concepto') recalcular(); }
+function recalcular() {
+  const v = S.valor; v.coste = red2(v.lineas.reduce((s, d) => s + d.cantidad * d.precio, 0));
+  v.precio = red2(v.coste * (1 + numero(S.config['Margen %']) / 100)); v.origen = 'Propuesto';
+  $('lPrecio').value = v.precio ? String(v.precio).replace('.', ',') : ''; calcImporte();
 }
 
 function agrupar(ls) { const o = {}; ls.forEach(l => (o[l.capitulo || 'General'] = o[l.capitulo || 'General'] || []).push(l)); return o; }
@@ -572,16 +672,18 @@ function editar(id) {
   }).catch(() => { S.editandoLocal = null; });
   $('ePrev').classList.toggle('oculto', !l.fotoId); if (l.fotoId) $('ePrev').src = mini(l.fotoId, 1000);
   $('lAudio').classList.toggle('oculto', !l.audioId); $('lAudio').href = 'https://drive.google.com/file/d/' + l.audioId + '/view';
-  calcImporte(); ver('vEditar');
+  ponerValor(l); calcImporte(); ver('vEditar');
 }
 ['lCant', 'lPrecio'].forEach(i => document.addEventListener('input', e => { if (e.target.id === i) calcImporte(); }));
-function calcImporte() { $('lImp').value = $('lPrecio').value.trim() === '' ? 'sin precio' : eur(numero($('lCant').value) * numero($('lPrecio').value)); }
+function calcImporte() { $('lImp').value = $('lPrecio').value.trim() === '' ? 'sin precio' : eur(numero($('lCant').value) * numero($('lPrecio').value)); if (S.valor) pintarCoste(); }
 
 async function guardarPartida() {
   const l = S.editando;
   const datos = { id: l.id, capitulo: $('lCap').value.trim() || 'General', descripcion: $('lDesc').value, unidad: $('lUd').value,
     cantidad: numero($('lCant').value), precio: $('lPrecio').value.trim() === '' ? '' : numero($('lPrecio').value),
     orden: numero($('lOrden').value), notas: $('lNotas').value, estado: 'OK', transcripcion: $('lTrans').value.trim() };
+  datos.coste = S.valor.coste ?? ''; datos.desglose = S.valor.lineas.length ? JSON.stringify(S.valor.lineas.filter(d => d.concepto || d.precio)) : '';
+  datos.origen = datos.precio === '' ? '' : datos.precio === S.valor.precio && S.valor.origen ? S.valor.origen : 'Manual';
   cargando('Guardando…');
   try {
     const n = await api('guardarPartida', { partida: datos });
@@ -616,7 +718,7 @@ async function reinterpretar() {
     const nuevas = await api('nuevaPartida', { presupuestoId: S.pres.id, foto, fotoId: foto ? '' : (l.fotoId || ''), texto, cid: uid() });
     // Mantiene la posición y el capítulo de la partida original; si no viaja la foto, conserva la de Drive
     for (const n of nuevas) {
-      const upd = { id: n.id, capitulo: n.capitulo || l.capitulo || 'General', descripcion: n.descripcion, unidad: n.unidad, cantidad: n.cantidad, precio: n.precio,
+      const upd = { id: n.id, capitulo: n.capitulo || l.capitulo || 'General', descripcion: n.descripcion, unidad: n.unidad, cantidad: n.cantidad, precio: n.precio, coste: n.coste, desglose: n.desglose, origen: n.origen,
         orden: l.orden, notas: n.notas || '', estado: n.estado || 'Revisar', transcripcion: texto };
       if (!foto && l.fotoId && !n.fotoId) upd.fotoId = l.fotoId;
       try { const m = await api('guardarPartida', { partida: upd }); Object.assign(n, m); } catch (e) { n.orden = l.orden; }
@@ -696,7 +798,7 @@ function datosExport() {
   const caps = Object.entries(agrupar(S.partidas)).map(([nombre, ls], ci) => ({
     nombre, num: ci + 1,
     partidas: ls.map((l, i) => ({ num: (ci + 1) + '.' + (i + 1), desc: String(l.descripcion || ''), ud: String(l.unidad || ''),
-      cant: numero(l.cantidad), precio: l.precio === '' ? null : numero(l.precio), notas: l.notas || '' }))
+      cant: numero(l.cantidad), precio: l.precio === '' ? null : numero(l.precio) })) // las notas/dudas son internas: no se exportan
   }));
   return { c, pct, caps };
 }
@@ -760,7 +862,7 @@ function exportarExcel() {
     subt.push('F' + rc);
     cap.partidas.forEach(l => {
       const rr = r + 1;
-      fila([['A', l.num], ['B', l.desc + (l.notas ? '\n(' + l.notas + ')' : ''), 8], ['C', l.ud], ['D', l.cant, 7],
+      fila([['A', l.num], ['B', l.desc, 8], ['C', l.ud], ['D', l.cant, 7],
             ['E', l.precio == null ? '' : l.precio, 2], ['F', null, 2, `D${rr}*E${rr}`]]);
     });
   });
@@ -768,8 +870,6 @@ function exportarExcel() {
   const rBase = fila([['E', 'Base imponible', 1], ['F', null, 3, subt.length ? subt.join('+') : '0']]);
   const rPct = fila([['D', pct / 100, 11], ['E', (c['Impuesto'] || 'Impuesto'), 1], ['F', null, 3, `ROUND(F${rBase}*D${r + 1},2)`]]);
   fila([['E', 'TOTAL', 1], ['F', null, 3, `F${rBase}+F${rPct}`]]);
-  const sinPrecio = S.partidas.filter(l => l.precio === '').length;
-  if (sinPrecio) fila([['B', '⚠ Hay ' + sinPrecio + ' partida(s) sin precio', 10]]);
   if (p.notas) { r++; fila([['A', 'Notas:', 1], ['B', p.notas, 8]]); }
   if (c['Condiciones']) fila([['A', 'Condiciones:', 1], ['B', c['Condiciones'], 8]]);
   if (c['Validez (días)']) fila([['B', 'Validez de la oferta: ' + c['Validez (días)'] + ' días.']]);
@@ -853,8 +953,7 @@ function exportarBC3() {
     if (c.ps.length) L.push(`~D|${c.cod}|${c.ps.map(l => l.cod + '\\1\\' + num(l.cant) + '\\').join('')}|`);
     c.ps.forEach((l, i) => {
       L.push(`~C|${l.cod}|${unidad(l.ud)}|${corto(l.desc)}|${precio(l.precio)}|${ddmmaa}|0|`);
-      const largo = l.desc + (l.notas ? '\r\n' + l.notas : '');
-      L.push(`~T|${l.cod}|${texto(largo)}|`);
+      L.push(`~T|${l.cod}|${texto(l.desc)}|`);
       L.push(`~M|${c.cod}\\${l.cod}|${ci + 1}\\${i + 1}\\|${num(l.cant)}||`);
     });
   });
