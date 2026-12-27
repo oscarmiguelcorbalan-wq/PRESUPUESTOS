@@ -83,10 +83,10 @@ label{font-size:13px;color:var(--m)}
       <button class="btn" onclick="guardarConfig()">Guardar y conectar</button>
     </div>
     <div class="card">
-      <label>Margen % sobre el coste (se suma a los precios propuestos)</label>
+      <label>Margen % general (para las obras que no tengan uno propio)</label>
       <input id="cMargen" inputmode="decimal" placeholder="Abre antes un presupuesto">
       <button class="btn sec" onclick="guardarMargen()">Guardar margen</button>
-      <div class="muted">Si tus tarifas por hora ya son de venta, tenlo en cuenta al elegirlo. No cambia los precios que ya están puestos.</div>
+      <div class="muted">Si tus tarifas por hora ya son de venta, tenlo en cuenta al elegirlo. No cambia los precios que ya están puestos: eso se hace con el margen de cada obra.</div>
     </div>
   </section>
 
@@ -116,6 +116,11 @@ label{font-size:13px;color:var(--m)}
       <div class="fila" style="margin-top:8px">
         <button class="btn sec" onclick="toggle('pDatos')">Datos</button>
         <button class="btn sec" onclick="verDocumento()">Ver / Exportar</button>
+      </div>
+      <div class="fila" style="align-items:center;margin-top:4px">
+        <label for="pMargen" style="flex:none">Margen de esta obra %</label>
+        <input id="pMargen" inputmode="decimal" style="margin:0;min-width:0">
+        <button class="btn sec" style="margin:0;padding:10px;flex:none;width:auto" onclick="aplicarMargen()">Aplicar</button>
       </div>
       <div id="pBC3" class="muted" style="margin-top:6px"></div>
       <div id="pDatos" class="oculto">
@@ -445,6 +450,7 @@ function pintarPresupuesto() {
   $('eCliente').value = p.cliente; $('eObra').value = p.obra; $('eDir').value = p.direccion; $('eEstado').value = p.estado || 'Borrador'; $('eNotas').value = p.notas || '';
   }
 
+  if (document.activeElement !== $('pMargen')) $('pMargen').value = String(margen()).replace('.', ',');
   const faltan = S.partidas.filter(l => l.precio === '' && l.compuesto !== 'SÍ').length;
   $('bProponer').classList.toggle('oculto', !faltan);
   $('bProponer').textContent = '💶 Proponer precio a ' + faltan + ' partida' + (faltan > 1 ? 's' : '');
@@ -501,6 +507,23 @@ async function proponerPrecios() {
   } catch (e) { aviso(e.red ? 'Se cortó la conexión. Vuelve a intentarlo.' : e.message); }
   finally { cargando(); pintarPresupuesto(); }
 }
+const margen = () => numero(S.pres && S.pres.margen !== '' && S.pres.margen !== undefined ? S.pres.margen : S.config['Margen %']);
+async function aplicarMargen() {
+  if ($('pMargen').value.trim() === '') { aviso('Escribe el margen, por ejemplo 40'); return; }
+  if (navigator.onLine === false) { aviso('Hace falta cobertura para aplicar el margen.'); return; }
+  const m = numero($('pMargen').value), id = S.pres.id; if (m < 0) { aviso('El margen no puede ser negativo'); return; }
+  const suma = f => S.partidas.reduce((s, l) => s + f(l), 0), conCoste = l => l.compuesto !== 'SÍ' && numero(l.coste) > 0 && ['Propuesto', 'Banco'].includes(l.origen);
+  const nuevo = l => conCoste(l) ? red2(numero(l.cantidad) * red2(numero(l.coste) * (1 + m / 100))) : numero(l.importe);
+  const n = S.partidas.filter(conCoste).length, fijas = S.partidas.filter(l => !conCoste(l) && l.precio !== '').length;
+  if (!confirm('Margen del ' + fmt(m) + '% en ' + n + ' partida(s).\nTotal: ' + eur(suma(l => numero(l.importe))) + ' → ' + eur(suma(nuevo)) + (fijas ? '\n' + fijas + ' partida(s) no cambian: precio dictado, puesto a mano o de Presto.' : ''))) return;
+  cargando('Aplicando margen…');
+  try {
+    await api('aplicarMargen', { id, margen: m });
+    const r = await api('obtener', { id }); S.pres = r.presupuesto; S.partidas = r.partidas; S.config = r.config;
+    $('pMargen').blur(); pintarPresupuesto(); aviso('Margen del ' + fmt(m) + '% aplicado.');
+  } catch (e) { aviso(e.message); }
+  finally { cargando(); }
+}
 async function confirmarPrecio(id) {
   cargando('Guardando…');
   try {
@@ -518,7 +541,7 @@ async function valorar() {
   if (navigator.onLine === false) { aviso('Hace falta cobertura para proponer precios.'); return; }
   cargando('Calculando precio…');
   try {
-    const v = await api('valorarPartida', { partida: { capitulo: $('lCap').value, descripcion: $('lDesc').value, unidad: $('lUd').value,
+    const v = await api('valorarPartida', { presupuestoId: S.pres.id, partida: { capitulo: $('lCap').value, descripcion: $('lDesc').value, unidad: $('lUd').value,
       cantidad: numero($('lCant').value), transcripcion: $('lTrans').value, notas: $('lNotas').value } });
     ponerValor(v); $('lPrecio').value = String(v.precio).replace('.', ','); calcImporte();
   } catch (e) { aviso(e.red ? 'Sin conexión. Inténtalo con cobertura.' : e.message); }
@@ -540,11 +563,11 @@ function pintarDesglose() {
     + `<button class="btn sec" style="padding:8px" onclick="S.valor.lineas.push({concepto:'',unidad:'ud',cantidad:1,precio:0});pintarDesglose()">+ Añadir línea</button><div id="lCoste" class="muted" style="margin-bottom:10px"></div>`;
   pintarCoste();
 }
-function pintarCoste() { if ($('lCoste')) $('lCoste').textContent = 'Coste ' + eur(S.valor.coste) + (numero($('lPrecio').value) ? ' → precio ' + eur(numero($('lPrecio').value)) : '') + ' (margen en Ajustes: ' + fmt(S.config['Margen %']) + '%)'; }
+function pintarCoste() { if ($('lCoste')) $('lCoste').textContent = 'Coste ' + eur(S.valor.coste) + (numero($('lPrecio').value) ? ' → precio ' + eur(numero($('lPrecio').value)) : '') + ' (margen de esta obra: ' + fmt(margen()) + '%)'; }
 function linea(i, k, val) { S.valor.lineas[i][k] = k === 'concepto' ? val : numero(val); if (k !== 'concepto') recalcular(); }
 function recalcular() {
   const v = S.valor; v.coste = red2(v.lineas.reduce((s, d) => s + d.cantidad * d.precio, 0));
-  v.precio = red2(v.coste * (1 + numero(S.config['Margen %']) / 100)); v.origen = 'Propuesto';
+  v.precio = red2(v.coste * (1 + margen() / 100)); v.origen = 'Propuesto';
   $('lPrecio').value = v.precio ? String(v.precio).replace('.', ',') : ''; calcImporte();
 }
 
