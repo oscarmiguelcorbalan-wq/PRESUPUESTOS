@@ -117,6 +117,7 @@ label{font-size:13px;color:var(--m)}
         <button class="btn sec" onclick="toggle('pDatos')">Datos</button>
         <button class="btn sec" onclick="verDocumento()">Ver / Exportar</button>
       </div>
+      <button class="btn sec" style="margin-top:0" onclick="abrirBD(false)">🔎 Consultar precios de la base de datos</button>
       <div class="fila" style="align-items:center;margin-top:4px">
         <label for="pMargen" style="flex:none">Margen de esta obra %</label>
         <input id="pMargen" inputmode="decimal" style="margin:0;min-width:0">
@@ -187,6 +188,7 @@ label{font-size:13px;color:var(--m)}
       </div>
       <div id="lOrigen" class="muted"></div>
       <button id="bValorar" class="btn sec" onclick="valorar()">💶 Proponer precio</button>
+      <button id="bBD" class="btn sec" onclick="abrirBD(true)">🔎 Añadir desde la base de datos</button>
       <div id="lDesg"></div>
       <label>Notas / dudas (solo para ti, no salen en el presupuesto)</label><textarea id="lNotas" style="min-height:60px"></textarea>
       <label>Lo que dijiste (puedes corregirlo y volver a interpretar)</label>
@@ -197,6 +199,17 @@ label{font-size:13px;color:var(--m)}
       <button class="btn verde" onclick="guardarPartida()">✓ Guardar y confirmar</button>
       <button class="btn rojo" onclick="borrarPartida()">Borrar partida</button>
     </div>
+  </section>
+
+  <!-- BASE DE DATOS -->
+  <section id="vBD" class="oculto">
+    <form class="card" onsubmit="event.preventDefault();buscarBD()">
+      <label for="bdQ">Buscar en tu base de datos de Presto (castellano o catalán)</label>
+      <div class="fila"><input id="bdQ" type="search" enterkeyhint="search" placeholder="Ej.: camión, contenedor runa, oficial" style="margin:0">
+      <button class="btn" style="margin:0;flex:none;width:auto;padding:10px 14px">Buscar</button></div>
+      <div id="bdInfo" class="muted" style="margin-top:8px"></div>
+    </form>
+    <div id="bdRes"></div>
   </section>
 
   <!-- DOCUMENTO -->
@@ -359,7 +372,7 @@ function guardarCache(k, v) { guardarLocal(k, JSON.stringify(v)); }
 function leerCache(k) { try { return JSON.parse(leerLocal(k) || 'null'); } catch (e) { return null; } }
 
 /* ------------------------ navegación ----------------------- */
-const TITULOS = { vConfig: 'Ajustes', vLista: 'Presupuestos', vCrear: 'Nuevo presupuesto', vNueva: 'Nueva partida', vEditar: 'Partida', vDoc: 'Presupuesto' };
+const TITULOS = { vConfig: 'Ajustes', vLista: 'Presupuestos', vCrear: 'Nuevo presupuesto', vNueva: 'Nueva partida', vEditar: 'Partida', vBD: 'Base de datos', vDoc: 'Presupuesto' };
 let actual = null;
 function ver(v, sinPila) {
   if (actual && !sinPila && actual !== v) S.pila.push(actual);
@@ -537,11 +550,30 @@ function revisadoParaEnviar() {
   if (!a && !b) return true;
   return confirm([a && a + ' partida(s) sin precio', b && b + ' precio(s) sin confirmar'].filter(Boolean).join(' y ') + '. ¿Exportar igualmente?');
 }
+/* ---- consulta de la base de datos ---- */
+function abrirBD(anadir) { S.bdAnadir = anadir; S.bd = []; $('bdRes').innerHTML = ''; $('bdInfo').textContent = anadir ? 'Toca un precio para añadirlo al coste de la partida.' : ''; $('bdQ').value = ''; ver('vBD'); $('bdQ').focus(); }
+async function buscarBD() {
+  const q = $('bdQ').value.trim(); if (!q) return;
+  if (navigator.onLine === false) { aviso('Hace falta cobertura para consultar la base de datos.'); return; }
+  $('bdQ').blur(); cargando('Buscando…');
+  try {
+    const r = await api('buscarBD', { q }); S.bd = r.filas; const viejo = new Date().getFullYear() - 5;
+    $('bdInfo').textContent = r.filas.length ? r.filas.length + ' resultados. Son precios de coste, sin margen.' + (S.bdAnadir ? ' Toca uno para añadirlo.' : '') : 'Nada con «' + q + '». Prueba con otra palabra.';
+    $('bdRes').innerHTML = r.filas.map((x, i) => `<div class="card item" ${S.bdAnadir ? `role="button" tabindex="0" onclick="elegirBD(${i})"` : 'style="cursor:default"'}>
+      <div class="d">${esc(x.concepto.slice(0, 220))}<div class="muted">${esc(x.cod)}${x.capitulo ? ' · ' + esc(x.capitulo) : ''}</div>${x.anio ? `<span class="tag ${x.anio > viejo ? 'ok' : ''}">Precio de ${esc(x.anio)}</span>` : ''}</div>
+      <div class="importe">${eur(x.precio)}<div class="muted" style="text-align:right;font-weight:400">/ ${esc(x.unidad || 'ud')}</div></div></div>`).join('');
+  } catch (e) { aviso(e.red ? 'Sin conexión. Inténtalo con cobertura.' : e.message); }
+  finally { cargando(); }
+}
+function elegirBD(i) {
+  const x = S.bd[i]; S.valor.lineas.push({ cod: x.cod, anio: x.anio, concepto: x.concepto.slice(0, 80), unidad: x.unidad || 'ud', cantidad: 1, precio: x.precio, tarifa: false });
+  recalcular(); pintarDesglose(); atras(); aviso('Añadido. Ajusta la cantidad por cada ' + ($('lUd').value || 'ud') + '.');
+}
 async function valorar() {
   if (navigator.onLine === false) { aviso('Hace falta cobertura para proponer precios.'); return; }
   cargando('Calculando precio…');
   try {
-    const v = await api('valorarPartida', { presupuestoId: S.pres.id, partida: { capitulo: $('lCap').value, descripcion: $('lDesc').value, unidad: $('lUd').value,
+    const v = await api('valorarPartida', { presupuestoId: S.pres.id, partida: { id: S.editando.id, capitulo: $('lCap').value, descripcion: $('lDesc').value, unidad: $('lUd').value,
       cantidad: numero($('lCant').value), transcripcion: $('lTrans').value, notas: $('lNotas').value } });
     ponerValor(v); $('lPrecio').value = String(v.precio).replace('.', ','); calcImporte();
   } catch (e) { aviso(e.red ? 'Sin conexión. Inténtalo con cobertura.' : e.message); }
@@ -559,12 +591,12 @@ function pintarDesglose() {
     <div class="lin"><input class="co" aria-label="Concepto" value="${esc(d.concepto)}" oninput="linea(${i},'concepto',this.value)">
       <button aria-label="Quitar línea" onclick="S.valor.lineas.splice(${i},1);recalcular();pintarDesglose()">✕</button>
       <div><label>Cantidad (${esc(d.unidad)})</label><input inputmode="decimal" value="${es(d.cantidad)}" oninput="linea(${i},'cantidad',this.value)"></div>
-      <div><label>€/${esc(d.unidad)} ${d.tarifa ? '· tu tarifa' : '· estimado'}</label><input inputmode="decimal" value="${es(d.precio)}" oninput="linea(${i},'precio',this.value)"></div></div>`).join('')
+      <div><label>€/${esc(d.unidad)} ${d.tarifa ? '· tu tarifa' : d.cod ? '· B.D. ' + esc(d.anio) : '· estimado'}</label><input inputmode="decimal" value="${es(d.precio)}" oninput="linea(${i},'precio',this.value)"></div></div>`).join('')
     + `<button class="btn sec" style="padding:8px" onclick="S.valor.lineas.push({concepto:'',unidad:'ud',cantidad:1,precio:0});pintarDesglose()">+ Añadir línea</button><div id="lCoste" class="muted" style="margin-bottom:10px"></div>`;
   pintarCoste();
 }
 function pintarCoste() { if ($('lCoste')) $('lCoste').textContent = 'Coste ' + eur(S.valor.coste) + (numero($('lPrecio').value) ? ' → precio ' + eur(numero($('lPrecio').value)) : '') + ' (margen de esta obra: ' + fmt(margen()) + '%)'; }
-function linea(i, k, val) { S.valor.lineas[i][k] = k === 'concepto' ? val : numero(val); if (k !== 'concepto') recalcular(); }
+function linea(i, k, val) { S.valor.lineas[i][k] = k === 'concepto' ? val : numero(val); if (k === 'precio') { delete S.valor.lineas[i].cod; S.valor.lineas[i].tarifa = false; } if (k !== 'concepto') recalcular(); }
 function recalcular() {
   const v = S.valor; v.coste = red2(v.lineas.reduce((s, d) => s + d.cantidad * d.precio, 0));
   v.precio = red2(v.coste * (1 + margen() / 100)); v.origen = 'Propuesto';
@@ -722,7 +754,7 @@ function editar(id) {
   $('lAudio').classList.toggle('oculto', !l.audioId); $('lAudio').href = 'https://drive.google.com/file/d/' + l.audioId + '/view';
   ponerValor(l); calcImporte(); ver('vEditar');
   const comp = l.compuesto === 'SÍ';
-  $('lPrecio').disabled = comp; $('bValorar').classList.toggle('oculto', comp); $('bReint').classList.toggle('oculto', comp);
+  $('lPrecio').disabled = comp; $('bValorar').classList.toggle('oculto', comp); $('bBD').classList.toggle('oculto', comp); $('bReint').classList.toggle('oculto', comp);
   if (comp) $('lOrigen').textContent = 'Tiene descompuesto en Presto: el precio se cambia allí.';
   if (l.lineas === 'SÍ') $('lOrigen').textContent += ' La cantidad viene de líneas de medición de Presto; si la cambias aquí, se sustituyen por el total.';
 }
